@@ -29,6 +29,41 @@ button:not(:disabled):hover { background:var(--hover); }
 #next-page { min-height:100dvh; }
 #back { position:fixed; top:24px; left:24px; padding:6px 14px; background:var(--mint); font-size:14px; }
 @media (prefers-reduced-motion:reduce) { * { animation:none!important; transition:none!important; } }
+
+#next-page { display:grid; place-items:center; padding:24px 16px; }
+#planner { width:min(100%,580px); background:#fff; border-radius:24px; padding:24px; color:var(--teal); }
+#planner .head,#planner .task-head,#planner .todo-row { display:flex; align-items:center; gap:10px; }
+#planner .head { justify-content:space-between; }
+#planner h2 { margin:0; font-size:22px; font-weight:600; }
+#planner .muted { color:#728783; font-size:12px; }
+#planner .track { height:4px; border-radius:9999px; background:#eeebf1; margin:14px 0; overflow:hidden; }
+#planner .track span { display:block; height:100%; background:#a4cbb0; border-radius:inherit; }
+#dock { display:grid; grid-template-columns:repeat(8,minmax(0,1fr)); gap:3px; background:#f1f1f1; border-radius:9999px; padding:4px; }
+#dock button { display:grid; place-items:center; background:transparent; height:34px; padding:0; color:#728783; }
+#dock button[aria-selected="true"] { background:#ded3ed; color:#80669f; }
+#dock button:hover { background:#e8e1f3; }
+#dock svg { width:19px; height:19px; fill:none; stroke:currentColor; stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round; }
+#planner .task-head { margin:16px 0 10px; font-size:14px; font-weight:600; }
+#planner .grow { flex:1; min-width:0; }
+#planner .pill { font-size:11px; border-radius:9999px; padding:3px 10px; white-space:nowrap; font-weight:400; }
+#planner .complete { background:#dcebdd; color:#41684d; }
+#planner .ongoing { background:#dce7f5; color:#4c6690; }
+#planner .pending { background:#eeebf1; color:#817689; }
+#planner .todo-row { font-size:14px; min-height:32px; }
+#planner .circle-button { width:23px; height:23px; flex:none; display:grid; place-items:center; background:transparent; padding:0; }
+#planner .circle-button span { width:12px; height:12px; border:1.4px solid #9aa5a2; border-radius:50%; display:block; }
+#planner .circle-button[aria-expanded="true"] span { border-color:#a18ac7; background:#ded3ed; box-shadow:inset 0 0 0 2px white; }
+#planner .circle-button:hover { background:#eeebf1; }
+#planner .note { margin:4px 0 8px 33px; padding:10px; border-radius:12px; background:var(--paper); }
+#planner textarea { display:block; width:100%; border:0; border-radius:8px; padding:8px; min-height:65px; resize:vertical; font:inherit; font-size:13px; color:var(--teal); background:#fff; }
+#planner .note-actions { display:flex; justify-content:flex-end; align-items:center; gap:8px; margin-top:6px; }
+#planner .save-note { background:var(--mint); padding:4px 18px; font-size:12px; }
+#planner .save-note:disabled { opacity:.6; cursor:wait; }
+#planner-message { margin:10px 0 0; font-size:12px; color:#728783; }
+#planner-retry { padding:4px 12px; background:var(--mint); font-size:12px; margin-top:8px; }
+#next-page:has(#planner:not([hidden])) #back { position:fixed; z-index:1; }
+@media(max-width:600px){ #next-page { padding:60px 12px 20px; } #planner { padding:16px; } #planner .todo-row { font-size:13px; } #planner .task-head { font-size:13px; } #planner .pill { padding:3px 8px; } }
+
 </style>
 <script src="https://accounts.google.com/gsi/client" async defer></script>
 </head>
@@ -42,6 +77,14 @@ button:not(:disabled):hover { background:var(--hover); }
 </main>
 <main id="next-page" hidden>
   <button id="back" type="button">Back</button>
+  <section id="planner" aria-label="Project planner" hidden>
+    <div class="head"><h2>Theme Maker</h2><span class="muted" id="planner-count"></span></div>
+    <div class="track"><span id="planner-progress"></span></div>
+    <nav id="dock" role="tablist" aria-label="Project tasks"></nav>
+    <div id="planner-body" role="tabpanel"></div>
+    <p id="planner-message" role="status" aria-live="polite" hidden></p>
+    <button id="planner-retry" type="button" hidden>Retry</button>
+  </section>
 </main>
 <script>
 "use strict";
@@ -55,8 +98,11 @@ function scalePage(){
 }
 scalePage();window.addEventListener("resize",scalePage);
 function showStatus(message){status.textContent=message;status.hidden=!message;}
-function showNext(){login.hidden=true;next.hidden=false;}
+function showNext(){login.hidden=true;next.hidden=false;planner.hidden=!adminSession;if(adminSession)loadPlanner();}
 function returnHome(){
+  if(busy){message("Please finish saving or opening the planner first.");return;}
+  if(drafts.size&&!confirm("Leave without saving your notes?"))return;
+  resetPlanner();
   if(accessToken&&window.google?.accounts?.oauth2){google.accounts.oauth2.revoke(accessToken,()=>{});}
   accessToken=null;adminSession=false;admin.disabled=false;showStatus("");next.hidden=true;login.hidden=false;
 }
@@ -89,6 +135,100 @@ admin.addEventListener("click",()=>{
     tokenClient.requestAccessToken({prompt:"select_account"});
   }catch{authFailed("Google sign-in could not start.");}
 });
+
+const seed={"schemaVersion":1,"groups":[{"id":"setup","title":"GitHub & website setup","status":"Complete","items":[{"id":"setup-1","title":"Create GitHub repository","status":"Complete","note":"","open":false},{"id":"setup-2","title":"Create main and dev branches","status":"Complete","note":"","open":false},{"id":"setup-3","title":"Configure GitHub Pages","status":"Complete","note":"","open":false}]},{"id":"palette","title":"Telegram colour palette research","status":"Ongoing","items":[{"id":"palette-1","title":"Collect all Desktop colours","status":"Complete","note":"","open":false},{"id":"palette-2","title":"Translate colour names","status":"Complete","note":"","open":false},{"id":"palette-3","title":"Identify connected colours","status":"Complete","note":"","open":false},{"id":"palette-4","title":"Agree colour categories","status":"Complete","note":"","open":false},{"id":"palette-5","title":"Compare Telegram versions","status":"Pending","note":"","open":false},{"id":"palette-6","title":"Map colours to visual areas","status":"Pending","note":"","open":false},{"id":"palette-7","title":"Identify unused Desktop colours","status":"Pending","note":"","open":false},{"id":"palette-8","title":"Android palette research","status":"Pending","note":"","open":false}]},{"id":"design","title":"Website layout & design","status":"Pending","items":[{"id":"design-1","title":"Website layout","status":"Pending","note":"","open":false},{"id":"design-2","title":"Default CSS","status":"Pending","note":"","open":false},{"id":"design-3","title":"Navigation and frames","status":"Pending","note":"","open":false},{"id":"design-4","title":"Responsive design","status":"Pending","note":"","open":false}]},{"id":"demo","title":"Telegram interactive demo","status":"Pending","items":[{"id":"demo-1","title":"Desktop interactive demo","status":"Pending","note":"","open":false},{"id":"demo-2","title":"Android interactive demo","status":"Pending","note":"","open":false},{"id":"demo-3","title":"Clickable colour areas","status":"Pending","note":"","open":false},{"id":"demo-4","title":"Sample messages and activities","status":"Pending","note":"","open":false}]},{"id":"editor","title":"Theme editor & colour connections","status":"Pending","items":[{"id":"editor-1","title":"Colour wheel","status":"Pending","note":"","open":false},{"id":"editor-2","title":"Colour explanation pop-ups","status":"Pending","note":"","open":false},{"id":"editor-3","title":"Connected colour behaviour","status":"Pending","note":"","open":false},{"id":"editor-4","title":"Live colour updates","status":"Pending","note":"","open":false}]},{"id":"files","title":"Theme import, export & saving","status":"Pending","items":[{"id":"files-1","title":"Import themes","status":"Pending","note":"","open":false},{"id":"files-2","title":"Export Desktop themes","status":"Pending","note":"","open":false},{"id":"files-3","title":"Export Android themes","status":"Pending","note":"","open":false},{"id":"files-4","title":"Save and manage themes","status":"Pending","note":"","open":false}]},{"id":"launch","title":"Website testing & launch","status":"Pending","items":[{"id":"launch-1","title":"Feature testing","status":"Pending","note":"","open":false},{"id":"launch-2","title":"Telegram theme testing","status":"Pending","note":"","open":false},{"id":"launch-3","title":"Bug fixes","status":"Pending","note":"","open":false},{"id":"launch-4","title":"Publish website","status":"Pending","note":"","open":false}]},{"id":"android","title":"Android app development & launch","status":"Pending","items":[{"id":"android-1","title":"Adapt website for Android","status":"Pending","note":"","open":false},{"id":"android-2","title":"App icon and splash screen","status":"Pending","note":"","open":false},{"id":"android-3","title":"Build APK","status":"Pending","note":"","open":false},{"id":"android-4","title":"Phone testing","status":"Pending","note":"","open":false},{"id":"android-5","title":"Release app","status":"Pending","note":"","open":false}]}]};
+const planner=document.getElementById("planner"), dock=document.getElementById("dock"), panel=document.getElementById("planner-body"), plannerMessage=document.getElementById("planner-message"), retry=document.getElementById("planner-retry");
+const plannerFilename="Theme maker planner.json";
+let plannerData=null, plannerFileId=null, activeGroup="palette", expanded=new Set(), drafts=new Map(), busy=false, sessionEpoch=0;
+const glyphs=[
+'<circle cx="6" cy="5" r="2"/><circle cx="18" cy="6" r="2"/><circle cx="6" cy="19" r="2"/><path d="M6 7v10M18 8c0 6-12 1-12 7"/>',
+'<path d="M12 3a9 9 0 1 0 0 18h1.5a2 2 0 0 0 0-4 2 2 0 0 1 0-4H17a4 4 0 0 0 4-4c0-3-4-6-9-6Z"/><circle cx="7" cy="11" r=".8"/><circle cx="10" cy="7" r=".8"/><circle cx="15" cy="7" r=".8"/>',
+'<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M10 9v11"/>',
+'<rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8M12 17v4"/>',
+'<path d="M14 12 21 5a1.4 1.4 0 0 0-2-2l-7 7M12 10l3 3M12 12c-3-1-6 1-5 4 1 3-2 4-4 4 5 2 10-1 11-5Z"/>',
+'<path d="M3 7a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/>',
+'<path d="M12 15 9 12c3-6 7-9 12-9 0 5-3 9-9 12ZM9 12l-4 1-2 4 5-1m4-1-1 4-4 2 1-5"/><circle cx="16" cy="8" r="1.5"/><path d="m5 19-2 2"/>',
+'<rect x="7" y="2" width="10" height="20" rx="2"/><path d="M11 18h2"/>'
+];
+function el(tag,cls,text){const e=document.createElement(tag);if(cls)e.className=cls;if(text!==undefined)e.textContent=text;return e;}
+function message(s,canRetry=false){plannerMessage.textContent=s;plannerMessage.hidden=!s;retry.hidden=!canRetry;}
+function statusPill(s){return el("span","pill "+s.toLowerCase(),s);}
+function validate(data){
+  const allowed=new Set(["Complete","Ongoing","Pending"]);
+  if(data?.schemaVersion!==1||!Array.isArray(data.groups)||data.groups.length!==8)throw Error("Unexpected planner format");
+  const ids=new Set();
+  for(let j=0;j<data.groups.length;j++){const g=data.groups[j];
+    if(g.id!==seed.groups[j].id||typeof g.title!=="string"||!allowed.has(g.status)||!Array.isArray(g.items))throw Error("Invalid task");
+    for(const t of g.items){if(typeof t.id!=="string"||ids.has(t.id)||typeof t.title!=="string"||!allowed.has(t.status)||typeof t.note!=="string"||typeof t.open!=="boolean")throw Error("Invalid checklist");ids.add(t.id);}
+  }
+  return data;
+}
+async function drive(path,options={}){
+  if(!accessToken||!adminSession)throw Error("Please sign in again.");
+  const token=accessToken;
+  const res=await fetch(path,{...options,headers:{...options.headers,Authorization:"Bearer "+token}});
+  if(token!==accessToken)throw Error("Session ended.");
+  if(!res.ok)throw Error(res.status===401?"Google sign-in expired. Go Back and sign in again.":"Google Drive request failed ("+res.status+").");
+  return res;
+}
+const api="https://www.googleapis.com/drive/v3/files";
+const upload="https://www.googleapis.com/upload/drive/v3/files";
+async function readPlanner(id){return validate(await (await drive(api+"/"+encodeURIComponent(id)+"?alt=media")).json());}
+async function findPlanner(){
+  const ids=[];let page="";
+  do{const q=new URLSearchParams({q:"trashed = false and name = '"+plannerFilename+"'",spaces:"drive",fields:"nextPageToken,files(id)",pageSize:"100"});if(page)q.set("pageToken",page);
+    const result=await (await drive(api+"?"+q)).json();ids.push(...result.files.map(f=>f.id));page=result.nextPageToken||"";
+  }while(page);
+  if(ids.length>1)throw Error("More than one planner found. Please keep one planner file in Drive.");
+  return ids[0]||null;
+}
+async function createPlanner(){
+  const boundary="planner_"+crypto.randomUUID().replaceAll("-","");
+  const body="--"+boundary+"\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n"+JSON.stringify({name:plannerFilename,mimeType:"application/json"})+"\r\n--"+boundary+"\r\nContent-Type: application/json\r\n\r\n"+JSON.stringify(seed,null,2)+"\r\n--"+boundary+"--";
+  const result=await (await drive(upload+"?uploadType=multipart&fields=id",{method:"POST",headers:{"Content-Type":"multipart/related; boundary="+boundary},body})).json();return result.id;
+}
+async function loadPlanner(){
+  if(busy)return;const epoch=sessionEpoch;busy=true;plannerData=null;plannerFileId=null;dock.replaceChildren();panel.replaceChildren();message("Opening your planner…");
+  try{const id=(await findPlanner())||await createPlanner();const data=await readPlanner(id);if(epoch!==sessionEpoch)return;
+    plannerFileId=id;plannerData=data;expanded=new Set(data.groups.flatMap(g=>g.items.filter(t=>t.open||t.note).map(t=>t.id)));
+    drafts.clear();activeGroup=data.groups.find(g=>g.status==="Ongoing")?.id||data.groups[0].id;message("");renderPlanner();
+  }catch(e){if(epoch===sessionEpoch)message(e.message,true);}finally{if(epoch===sessionEpoch)busy=false;}
+}
+retry.addEventListener("click",loadPlanner);
+function renderPlanner(){
+  if(!plannerData)return;
+  const groups=plannerData.groups, count=groups.filter(g=>g.status==="Complete").length;
+  document.getElementById("planner-count").textContent=count+" / "+groups.length+" completed";
+  document.getElementById("planner-progress").style.width=(count/groups.length*100)+"%";
+  dock.replaceChildren();
+  groups.forEach((g,i)=>{const b=el("button");b.type="button";b.title=g.title;b.setAttribute("aria-label",g.title);b.setAttribute("role","tab");b.setAttribute("aria-selected",String(g.id===activeGroup));b.setAttribute("aria-controls","planner-body");b.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true">'+glyphs[i]+'</svg>';b.addEventListener("click",()=>{activeGroup=g.id;renderPlanner();});dock.append(b);});
+  panel.replaceChildren();const g=groups.find(g=>g.id===activeGroup)||groups[0];
+  const head=el("div","task-head");head.append(el("span","grow",String(groups.indexOf(g)+1).padStart(2,"0")+". "+g.title),statusPill(g.status));panel.append(head);
+  for(const t of g.items){
+    const row=el("div","todo-row"), circle=el("button","circle-button");circle.type="button";circle.setAttribute("aria-label","Discuss "+t.title);circle.setAttribute("aria-expanded",String(expanded.has(t.id)));circle.append(el("span"));circle.addEventListener("click",()=>{if(expanded.has(t.id))expanded.delete(t.id);else expanded.add(t.id);renderPlanner();});
+    row.append(circle,el("span","grow",t.title),statusPill(t.status));panel.append(row);
+    if(expanded.has(t.id)){
+      const area=el("div","note"), field=el("textarea");field.placeholder="Your thoughts…";field.setAttribute("aria-label","Note for "+t.title);field.value=drafts.has(t.id)?drafts.get(t.id):t.note;field.addEventListener("input",()=>drafts.set(t.id,field.value));
+      const actions=el("div","note-actions"), saved=el("span","muted",t.open&&!drafts.has(t.id)?"Saved":""), save=el("button","save-note","Save");save.type="button";save.disabled=busy;save.addEventListener("click",()=>saveNote(g.id,t.id,field.value,save,saved));
+      actions.append(saved,save);area.append(field,actions);panel.append(area);
+    }
+  }
+}
+async function saveNote(groupId,itemId,value,button,label){
+  if(busy||!plannerFileId)return;const epoch=sessionEpoch;busy=true;button.disabled=true;label.textContent="Saving…";message("");
+  try{
+    const latest=await readPlanner(plannerFileId);const current=latest.groups.find(g=>g.id===groupId)?.items.find(t=>t.id===itemId);
+    const original=plannerData.groups.find(g=>g.id===groupId)?.items.find(t=>t.id===itemId);
+    if(!current||!original)throw Error("This task changed. Reopen the planner.");
+    if(current.note!==original.note||current.open!==original.open)throw Error("This note has changed in Drive. Reopen the planner before saving.");
+    current.note=value;current.open=true;
+    await drive(upload+"/"+encodeURIComponent(plannerFileId)+"?uploadType=media",{method:"PATCH",headers:{"Content-Type":"application/json; charset=UTF-8"},body:JSON.stringify(latest,null,2)});
+    if(epoch!==sessionEpoch)return;
+    plannerData=latest;if(drafts.get(itemId)===value)drafts.delete(itemId);expanded.add(itemId);label.textContent="Saved";
+  }catch(e){if(epoch===sessionEpoch){label.textContent="";message(e.message);}}finally{if(epoch===sessionEpoch){busy=false;button.disabled=false;renderPlanner();}}
+}
+function resetPlanner(){sessionEpoch++;busy=false;plannerData=null;plannerFileId=null;expanded.clear();drafts.clear();dock.replaceChildren();panel.replaceChildren();planner.hidden=true;message("");}
+
 </script>
 </body>
 </html>
