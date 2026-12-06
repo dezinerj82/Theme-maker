@@ -99,32 +99,61 @@ function scalePage(){
 scalePage();window.addEventListener("resize",scalePage);
 function showStatus(message){status.textContent=message;status.hidden=!message;}
 function showNext(){login.hidden=true;next.hidden=false;planner.hidden=!adminSession;if(adminSession)loadPlanner();}
+const sessionKey="theme-maker:admin-session:v1";
+let tokenExpiresAt=0, authAttempt=0;
+function forgetToken(){
+  accessToken=null;tokenExpiresAt=0;
+  try{localStorage.removeItem(sessionKey);}catch{}
+}
+function rememberToken(response){
+  const seconds=Number(response.expires_in);
+  tokenExpiresAt=Date.now()+(Number.isFinite(seconds)&&seconds>0?seconds:0)*1000;
+  if(tokenExpiresAt<=Date.now()+60000)return;
+  try{localStorage.setItem(sessionKey,JSON.stringify({accessToken,expiresAt:tokenExpiresAt}));}catch{}
+}
+function readSession(){
+  try{
+    const s=JSON.parse(localStorage.getItem(sessionKey)||"null");
+    if(s&&typeof s.accessToken==="string"&&s.accessToken&&Number.isFinite(s.expiresAt)&&s.expiresAt>Date.now()+60000)return s;
+  }catch{}
+  try{localStorage.removeItem(sessionKey);}catch{}
+  return null;
+}
 function returnHome(){
   if(busy){message("Please finish saving or opening the planner first.");return;}
   if(drafts.size&&!confirm("Leave without saving your notes?"))return;
   resetPlanner();
-  if(accessToken&&window.google?.accounts?.oauth2){google.accounts.oauth2.revoke(accessToken,()=>{});}
-  accessToken=null;adminSession=false;admin.disabled=false;showStatus("");next.hidden=true;login.hidden=false;
+  authAttempt++;accessToken=null;tokenExpiresAt=0;adminSession=false;admin.disabled=false;showStatus("");next.hidden=true;login.hidden=false;
 }
-document.getElementById("enter").addEventListener("click",showNext);
+document.getElementById("enter").addEventListener("click",()=>{
+  if(admin.disabled)return;
+  adminSession=false;showNext();
+});
 document.getElementById("back").addEventListener("click",returnHome);
 function authFailed(message){admin.disabled=false;showStatus(message);}
+async function verifyToken(token){
+  const check=await fetch("https://www.googleapis.com/drive/v3/files?pageSize=1&fields=files(id)",{headers:{Authorization:"Bearer "+token}});
+  if(check.status===401)return false;
+  if(!check.ok)throw Error("Google Drive access could not be confirmed. Please try again.");
+  return true;
+}
+function enterAdmin(){
+  adminSession=true;admin.disabled=false;showStatus("");showNext();
+}
 async function onToken(response){
   if(response.error||!response.access_token){authFailed("Google sign-in was not completed.");return;}
-  accessToken=response.access_token;
+  const attempt=authAttempt;accessToken=response.access_token;
   try {
-    const check=await fetch("https://www.googleapis.com/drive/v3/files?pageSize=1&fields=files(id)",{headers:{Authorization:"Bearer "+accessToken}});
-    if(!check.ok)throw new Error("Drive access unavailable");
-    adminSession=true;admin.disabled=false;showStatus("");showNext();
-  } catch {
-    if(accessToken)google.accounts.oauth2.revoke(accessToken,()=>{});
-    accessToken=null;adminSession=false;authFailed("Google Drive access could not be confirmed.");
+    if(!await verifyToken(accessToken)){forgetToken();authFailed("Google sign-in expired. Click Admin to try again.");return;}
+    if(attempt!==authAttempt)return;
+    rememberToken(response);enterAdmin();
+  } catch(e){
+    if(attempt!==authAttempt)return;
+    accessToken=null;authFailed(e.message);
   }
 }
-admin.addEventListener("click",()=>{
-  showStatus("");
+function requestGoogle(){
   if(!window.google?.accounts?.oauth2){authFailed("Google sign-in has not loaded. Please try again.");return;}
-  admin.disabled=true;
   try{
     tokenClient=tokenClient||google.accounts.oauth2.initTokenClient({
       client_id:clientId,
@@ -134,6 +163,21 @@ admin.addEventListener("click",()=>{
     });
     tokenClient.requestAccessToken({prompt:"select_account"});
   }catch{authFailed("Google sign-in could not start.");}
+}
+admin.addEventListener("click",async()=>{
+  if(admin.disabled)return;
+  showStatus("");admin.disabled=true;authAttempt++;
+  const saved=readSession();
+  if(!saved){requestGoogle();return;}
+  const attempt=authAttempt;accessToken=saved.accessToken;tokenExpiresAt=saved.expiresAt;
+  try{
+    const valid=await verifyToken(accessToken);
+    if(attempt!==authAttempt)return;
+    if(valid){enterAdmin();return;}
+    forgetToken();
+    // A second click is needed if the browser blocks a popup after the async check.
+    authFailed("Your session has expired. Click Admin to reconnect.");
+  }catch(e){if(attempt===authAttempt){accessToken=null;authFailed(e.message);}}
 });
 
 const seed={"schemaVersion":1,"groups":[{"id":"setup","title":"GitHub & website setup","status":"Complete","items":[{"id":"setup-1","title":"Create GitHub repository","status":"Complete","note":"","open":false},{"id":"setup-2","title":"Create main and dev branches","status":"Complete","note":"","open":false},{"id":"setup-3","title":"Configure GitHub Pages","status":"Complete","note":"","open":false}]},{"id":"palette","title":"Telegram colour palette research","status":"Ongoing","items":[{"id":"palette-1","title":"Collect all Desktop colours","status":"Complete","note":"","open":false},{"id":"palette-2","title":"Translate colour names","status":"Complete","note":"","open":false},{"id":"palette-3","title":"Identify connected colours","status":"Complete","note":"","open":false},{"id":"palette-4","title":"Agree colour categories","status":"Complete","note":"","open":false},{"id":"palette-5","title":"Compare Telegram versions","status":"Pending","note":"","open":false},{"id":"palette-6","title":"Map colours to visual areas","status":"Pending","note":"","open":false},{"id":"palette-7","title":"Identify unused Desktop colours","status":"Pending","note":"","open":false},{"id":"palette-8","title":"Android palette research","status":"Pending","note":"","open":false}]},{"id":"design","title":"Website layout & design","status":"Pending","items":[{"id":"design-1","title":"Website layout","status":"Pending","note":"","open":false},{"id":"design-2","title":"Default CSS","status":"Pending","note":"","open":false},{"id":"design-3","title":"Navigation and frames","status":"Pending","note":"","open":false},{"id":"design-4","title":"Responsive design","status":"Pending","note":"","open":false}]},{"id":"demo","title":"Telegram interactive demo","status":"Pending","items":[{"id":"demo-1","title":"Desktop interactive demo","status":"Pending","note":"","open":false},{"id":"demo-2","title":"Android interactive demo","status":"Pending","note":"","open":false},{"id":"demo-3","title":"Clickable colour areas","status":"Pending","note":"","open":false},{"id":"demo-4","title":"Sample messages and activities","status":"Pending","note":"","open":false}]},{"id":"editor","title":"Theme editor & colour connections","status":"Pending","items":[{"id":"editor-1","title":"Colour wheel","status":"Pending","note":"","open":false},{"id":"editor-2","title":"Colour explanation pop-ups","status":"Pending","note":"","open":false},{"id":"editor-3","title":"Connected colour behaviour","status":"Pending","note":"","open":false},{"id":"editor-4","title":"Live colour updates","status":"Pending","note":"","open":false}]},{"id":"files","title":"Theme import, export & saving","status":"Pending","items":[{"id":"files-1","title":"Import themes","status":"Pending","note":"","open":false},{"id":"files-2","title":"Export Desktop themes","status":"Pending","note":"","open":false},{"id":"files-3","title":"Export Android themes","status":"Pending","note":"","open":false},{"id":"files-4","title":"Save and manage themes","status":"Pending","note":"","open":false}]},{"id":"launch","title":"Website testing & launch","status":"Pending","items":[{"id":"launch-1","title":"Feature testing","status":"Pending","note":"","open":false},{"id":"launch-2","title":"Telegram theme testing","status":"Pending","note":"","open":false},{"id":"launch-3","title":"Bug fixes","status":"Pending","note":"","open":false},{"id":"launch-4","title":"Publish website","status":"Pending","note":"","open":false}]},{"id":"android","title":"Android app development & launch","status":"Pending","items":[{"id":"android-1","title":"Adapt website for Android","status":"Pending","note":"","open":false},{"id":"android-2","title":"App icon and splash screen","status":"Pending","note":"","open":false},{"id":"android-3","title":"Build APK","status":"Pending","note":"","open":false},{"id":"android-4","title":"Phone testing","status":"Pending","note":"","open":false},{"id":"android-5","title":"Release app","status":"Pending","note":"","open":false}]}]};
@@ -168,28 +212,62 @@ async function drive(path,options={}){
   const token=accessToken;
   const res=await fetch(path,{...options,headers:{...options.headers,Authorization:"Bearer "+token}});
   if(token!==accessToken)throw Error("Session ended.");
-  if(!res.ok)throw Error(res.status===401?"Google sign-in expired. Go Back and sign in again.":"Google Drive request failed ("+res.status+").");
+  if(res.status===401){forgetToken();throw Error("Google sign-in expired. Go Back and sign in again.");}
+  if(!res.ok)throw Error("Google Drive request failed ("+res.status+").");
   return res;
 }
 const api="https://www.googleapis.com/drive/v3/files";
 const upload="https://www.googleapis.com/upload/drive/v3/files";
 async function readPlanner(id){return validate(await (await drive(api+"/"+encodeURIComponent(id)+"?alt=media")).json());}
-async function findPlanner(){
-  const ids=[];let page="";
-  do{const q=new URLSearchParams({q:"trashed = false and name = '"+plannerFilename+"'",spaces:"drive",fields:"nextPageToken,files(id)",pageSize:"100"});if(page)q.set("pageToken",page);
-    const result=await (await drive(api+"?"+q)).json();ids.push(...result.files.map(f=>f.id));page=result.nextPageToken||"";
+const folderName="Theme maker";
+async function listDrive(q){
+  const files=[];let page="";
+  do{
+    const params=new URLSearchParams({q:"trashed = false and ("+q+")",spaces:"drive",fields:"nextPageToken,incompleteSearch,files(id,name,parents,mimeType)",pageSize:"100"});
+    if(page)params.set("pageToken",page);
+    const result=await (await drive(api+"?"+params)).json();
+    if(result.incompleteSearch)throw Error("Drive search was incomplete. Please try again.");
+    files.push(...result.files);page=result.nextPageToken||"";
   }while(page);
-  if(ids.length>1)throw Error("More than one planner found. Please keep one planner file in Drive.");
-  return ids[0]||null;
+  return files;
 }
-async function createPlanner(){
+async function findFolder(){
+  const files=await listDrive("name = '"+folderName+"' and mimeType = 'application/vnd.google-apps.folder' and 'root' in parents");
+  if(files.length>1)throw Error("More than one Theme maker folder found. Please keep one in My Drive.");
+  return files[0]?.id||null;
+}
+async function findPlanner(){
+  // Search across the signed-in account, including the original root location.
+  const files=await listDrive("name = '"+plannerFilename+"'");
+  if(files.length>1)throw Error("More than one planner found. Please keep one planner file in Drive.");
+  return files[0]||null;
+}
+async function createPlanner(folderId){
   const boundary="planner_"+crypto.randomUUID().replaceAll("-","");
-  const body="--"+boundary+"\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n"+JSON.stringify({name:plannerFilename,mimeType:"application/json"})+"\r\n--"+boundary+"\r\nContent-Type: application/json\r\n\r\n"+JSON.stringify(seed,null,2)+"\r\n--"+boundary+"--";
-  const result=await (await drive(upload+"?uploadType=multipart&fields=id",{method:"POST",headers:{"Content-Type":"multipart/related; boundary="+boundary},body})).json();return result.id;
+  const meta={name:plannerFilename,mimeType:"application/json"};
+  if(folderId)meta.parents=[folderId];
+  const body="--"+boundary+"\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n"+JSON.stringify(meta)+"\r\n--"+boundary+"\r\nContent-Type: application/json\r\n\r\n"+JSON.stringify(seed,null,2)+"\r\n--"+boundary+"--";
+  const result=await (await drive(upload+"?uploadType=multipart&fields=id,parents",{method:"POST",headers:{"Content-Type":"multipart/related; boundary="+boundary},body})).json();return result;
+}
+async function ensurePlanner(){
+  // An existing app-accessible file always wins; never recreate it on another device.
+  const existing=await findPlanner(), folderId=await findFolder();
+  if(existing){
+    if(folderId&&!existing.parents?.includes(folderId)){
+      const params=new URLSearchParams({addParents:folderId,fields:"id,parents"});
+      if(existing.parents?.length)params.set("removeParents",existing.parents.join(","));
+      await drive(api+"/"+encodeURIComponent(existing.id)+"?"+params,{method:"PATCH"});
+    }
+    return existing.id;
+  }
+  // drive.file cannot see a folder that was created outside this app unless granted access.
+  // Avoid creating a duplicate folder: the first file can be moved into the user's existing folder.
+  const created=await createPlanner(folderId);
+  return created.id;
 }
 async function loadPlanner(){
   if(busy)return;const epoch=sessionEpoch;busy=true;plannerData=null;plannerFileId=null;dock.replaceChildren();panel.replaceChildren();message("Opening your planner…");
-  try{const id=(await findPlanner())||await createPlanner();const data=await readPlanner(id);if(epoch!==sessionEpoch)return;
+  try{const id=await ensurePlanner();const data=await readPlanner(id);if(epoch!==sessionEpoch)return;
     plannerFileId=id;plannerData=data;expanded=new Set(data.groups.flatMap(g=>g.items.filter(t=>t.open||t.note).map(t=>t.id)));
     drafts.clear();activeGroup=data.groups.find(g=>g.status==="Ongoing")?.id||data.groups[0].id;message("");renderPlanner();
   }catch(e){if(epoch===sessionEpoch)message(e.message,true);}finally{if(epoch===sessionEpoch)busy=false;}
